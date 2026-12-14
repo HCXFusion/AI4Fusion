@@ -29,7 +29,35 @@ const domains=['全部领域','托卡马克','仿星器','激光与惯性约束'
 const domainIcon=['grid','donut','star','laser','layers','other'];
 const topics=['诊断与反演','预测与预警','运行与控制','物理建模与仿真','设计与优化','材料与工程','数据与基准','综述与方法'];
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
-const compact=s=>s.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f\s\-‑–—.,，:：()]/g,'');
+const fold=s=>s.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'').replace(/[‐‑‒–—−]/g,'-').replace(/[’‘]/g,"'");
+const elmPhrase=/\bedge[\s-]+locali[sz]ed[\s-]+modes?\b|边[缘界]局[域部]模(?:式)?/g;
+function arxivId(s){
+ const match=s.match(/^(?:arxiv:|10\.48550\/arxiv\.|(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/)?(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/);
+ return match?.[1];
+}
+function searchIndex(p){
+ // Keep word and field boundaries. Index both parts and the intact device code (W7-X, W7X).
+ const text=fold([p.title,...p.authors,...(p.authorsZh||[]),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,
+  p.device,p.method,p.publication,p.year,p.firstYear,p.id].join('\n'));
+ const tokens=new Set(text.match(/[a-z0-9]+/g));
+ for(const code of text.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g)||[])tokens.add(code.replaceAll('-',''));
+ if(tokens.has('elms')||text.match(elmPhrase))tokens.add('elm');
+ return {text,tokens,doi:fold(p.doi),arxiv:arxivId(fold(p.arxiv))};
+}
+function searchTerm(word){
+ const id=word.replace(/^doi:/,'').replace(/^(?:https?:\/\/)?(?:dx\.)?doi\.org\//,'')
+  .split(/[?#]/,1)[0].replace(/[/.,;。]+$/,'');
+ const arxiv=arxivId(id);
+ if(arxiv)return index=>index.arxiv===arxiv;
+ if(/^10\.\d{4,9}\//.test(id))return index=>index.doi===id;
+ // Short terms such as MAST and ELM cannot match fragments of surnames or words.
+ if(/^[a-z0-9]{1,4}$/.test(word))return index=>index.tokens.has(word==='elms'?'elm':word);
+ return index=>index.text.includes(word)||index.tokens.has(word);
+}
+function searchTerms(q){
+ return fold(q).replace(/\b(doi|arxiv)\s*:\s*/g,'$1:').replace(elmPhrase,' elm ')
+  .split(/\s+/).filter(Boolean).map(searchTerm);
+}
 const pageSize=12;
 let records=[], state, years=[], byId=new Map(), saved=new Set(), timer;
 const storageKey='fusion-atlas:saved-v1';
@@ -103,12 +131,12 @@ function sorted(items){
  });
 }
 function render(){
- const words=state.q.trim().replace(/https?:\/\/(?:dx\.)?doi.org\//gi,'').split(/\s+/).map(compact).filter(Boolean);
- const base=records.filter(p=>(!state.fav||saved.has(p.id))&&(!state.year||p.firstYear===+state.year)&&words.every(w=>p.hay.includes(w)));
+ const terms=searchTerms(state.q);
+ const base=records.filter(p=>(!state.fav||saved.has(p.id))&&(!state.year||p.firstYear===+state.year)&&terms.every(matches=>matches(p.search)));
  const domainMatch=p=>!state.d||p.category===state.d;
  const topicMatch=p=>!state.topics.size||state.topics.has(p.topic);
  const fields=base.filter(topicMatch),within=base.filter(domainMatch),shown=sorted(fields.filter(domainMatch));
- const filtered=!!(words.length||state.d||state.topics.size||state.year);
+ const filtered=!!(terms.length||state.d||state.topics.size||state.year);
  if($('#q').value!==state.q)$('#q').value=state.q;
  $('#clearSearch').hidden=!state.q;
  $('kbd').hidden=!!state.q;
@@ -148,14 +176,28 @@ function showDialog(title,html){
  if(!d.open)d.showModal();
  d.scrollTop=0;
 }
+function authorList(p){
+ const names=p.authors.map((name,i)=>p.authorsZh?.[i]?name+'（'+p.authorsZh[i]+'）':name);
+ const all=p.authorsZh?'<div class="bilingual">'+names.map(name=>'<span>'+esc(name)+'</span>').join('')+'</div>':esc(names.join(', '));
+ if(names.length<=10)return '<div class="more">'+all+'</div>';
+ return '<details class="more authors"><summary><span class="preview">'+esc(names.slice(0,3).join(', '))+' 等</span>'+
+  '<span class="expand">展开全部 '+names.length+' 位作者</span><span class="collapse">收起作者名单</span></summary>'+
+  '<div class="roster" tabindex="0" role="region" aria-label="全部作者">'+all+'</div></details>';
+}
 function showPaper(id){
  const p=byId.get(id);
  const extra=[p.task,p.device,p.method].filter(Boolean);
- showDialog('文献详情',tags(p)+'<h3 lang="en">'+esc(p.title)+'</h3><div class="more">'+esc(p.authors.join(', '))+'</div><p class="meta">'+esc(p.venue)+' · '+displayYears(p)+' · '+p.publication+'</p><p>'+esc(p.summary)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+(p.doi?'<p class="more">DOI　'+esc(p.doi)+'</p>':'')+'<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>');
+ showDialog('文献详情',tags(p)+'<h3 lang="en">'+esc(p.title)+'</h3>'+
+  '<p class="meta">'+esc(p.venue)+' · '+displayYears(p)+' · '+p.publication+'</p>'+
+  '<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>'+
+  authorList(p)+'<p>'+esc(p.summary)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
+  (p.doi?'<p class="more">DOI　'+esc(p.doi)+'</p>':''));
 }
 function cite(id){
  const p=byId.get(id);
- const ref=(p.authors.slice(0,3).join(', ')+(p.authors.length>3?', et al':'')).replace(/[.]$/,'')+'. '+p.title.replace(/[.]$/,'')+'. '+p.venue+', '+p.year+'. '+(p.source||p.arxiv);
+ const title=p.title.trim();
+ const ref=(p.authors.slice(0,3).join(', ')+(p.authors.length>3?', et al':'')).replace(/[.]$/,'')+'. '+
+  title+(/[.?!。！？]$/.test(title)?' ':'. ')+p.venue+', '+p.year+'. '+(p.source||p.arxiv);
  showDialog('引用文献','<p class="citation">'+esc(ref)+'</p><button class="primary" id="copyRef">'+icon('copy')+'复制引用</button>');
 }
 async function copy(value,info){
@@ -229,10 +271,10 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=6cffd77f');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
   for(const p of records){
-   p.hay=compact([p.title,p.authors.join(' '),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,p.arxiv.replace('https://arxiv.org/abs/','arXiv:'),p.device,p.method,p.publication,p.year,p.firstYear,p.id].join(' '));
+   p.search=searchIndex(p);
    byId.set(p.id,p);
   }
   years=[...new Set(records.map(p=>p.firstYear))].sort((a,b)=>b-a);

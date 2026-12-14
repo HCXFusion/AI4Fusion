@@ -125,7 +125,14 @@ dialog::backdrop{background:#111b3d66;backdrop-filter:blur(3px)}
 #content p,.more{margin:.8rem auto;line-height:1.8}
 #content .more{font-size:.91rem;color:var(--soft)}
 #content .more a{color:var(--accent)}
-#content .actions{border-top:1px solid var(--line);padding-top:1rem}
+#content .actions{border-bottom:1px solid var(--line);padding-bottom:.9rem}
+.bilingual{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));column-gap:.6rem}
+.authors summary{cursor:pointer;color:var(--accent);border-radius:4px}
+.authors summary:focus-visible,.roster:focus-visible{outline:3px solid #6974fb;outline-offset:3px}
+.authors .preview{color:var(--soft);margin-right:.6rem}
+.authors .expand,.authors .collapse{display:inline-block;font-weight:550}
+.authors:not([open]) .collapse,.authors[open] .expand,.authors[open] .preview{display:none}
+.authors .roster{max-height:min(24dvh,12rem);overflow:auto;overscroll-behavior:contain;margin-top:.45rem;padding:.6rem .8rem;background:#f7f8fc;border-radius:8px}
 .primary{padding:.58rem 1.2rem;background:#4351d4;border-radius:9px;color:white;font-weight:560}
 .primary:hover:not(:disabled){color:white;background:#303ebf}
 #copyFallback{padding:.6rem;width:100%;height:9rem}

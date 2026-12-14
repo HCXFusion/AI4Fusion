@@ -28,6 +28,17 @@ document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.datase
 const domains=['全部领域','托卡马克','仿星器','激光与惯性约束','跨领域应用','其他聚变路线'];
 const domainIcon=['grid','donut','star','laser','layers','other'];
 const topics=['诊断与反演','预测与预警','运行与控制','物理建模与仿真','设计与优化','材料与工程','数据与基准','综述与方法'];
+const methods=new Map([
+ ['nn',     {label:'神经网络 / 强化学习', note:'以神经网络或强化学习为主要方法，包括浅层网络、神经算子、生成模型和大语言模型。'}],
+ ['mixed',  {label:'神经网络 + 经典 ML', note:'神经网络与经典机器学习共同承担核心任务，或论文专门比较两类模型。仅用作简单对照的模型不计入。'}],
+ ['classic',{label:'经典机器学习', note:'以支持向量机、树模型、聚类、统计回归、高斯过程或使用学习型代理的贝叶斯优化等为主。'}],
+ ['support',{label:'AI 综述与资源', note:'主要贡献是 AI 综述、数据集、评测基准或研究平台，可能包含模型示例。'}],
+ ['optim',  {label:'传统智能优化', note:'主要通过遗传算法、蜂群算法等搜索可行解，研究重点在优化过程。'}],
+ ['weak',   {label:'AI 关联较弱', note:'只在辅助分析、前期设计或讨论中涉及 AI，或仅借用相关数学方法求解物理问题。'}],
+ ['physics',{label:'非 AI 方法', note:'以物理求解器、数值算法、实验验证或通用数据服务为主，未将学习模型作为研究方法。'}]
+]);
+const focusGroups=['nn','mixed'];
+const isFocused=()=>state.methods.size===focusGroups.length&&focusGroups.every(m=>state.methods.has(m));
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const fold=s=>s.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g,'').replace(/[‐‑‒–—−]/g,'-').replace(/[’‘]/g,"'");
 const elmPhrase=/\bedge[\s-]+locali[sz]ed[\s-]+modes?\b|边[缘界]局[域部]模(?:式)?/g;
@@ -37,12 +48,13 @@ function arxivId(s){
 }
 function searchIndex(p){
  // Keep word and field boundaries. Index both parts and the intact device code (W7-X, W7X).
- const text=fold([p.title,...p.authors,...(p.authorsZh||[]),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,
+ const text=fold([p.title,p.alternateTitle,...p.authors,...(p.authorsZh||[]),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,
+  p.methodNote,p.methodGroup==='classic'?'经典机器学习 classical ML':p.methodGroup==='mixed'?'经典机器学习 神经网络 classical ML':'',
   p.device,p.method,p.publication,p.year,p.firstYear,p.id].join('\n'));
  const tokens=new Set(text.match(/[a-z0-9]+/g));
  for(const code of text.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g)||[])tokens.add(code.replaceAll('-',''));
  if(tokens.has('elms')||text.match(elmPhrase))tokens.add('elm');
- return {text,tokens,doi:fold(p.doi),arxiv:arxivId(fold(p.arxiv))};
+ return {text,tokens,methodGroup:p.methodGroup,doi:fold(p.doi),arxiv:arxivId(fold(p.arxiv))};
 }
 function searchTerm(word){
  const id=word.replace(/^doi:/,'').replace(/^(?:https?:\/\/)?(?:dx\.)?doi\.org\//,'')
@@ -55,6 +67,10 @@ function searchTerm(word){
  return index=>index.text.includes(word)||index.tokens.has(word);
 }
 function searchTerms(q){
+ const label=fold(q).replace(/\s+/g,'');
+ for(const [m,group] of methods){
+  if(label===fold(group.label).replace(/\s+/g,''))return [index=>index.methodGroup===m];
+ }
  return fold(q).replace(/\b(doi|arxiv)\s*:\s*/g,'$1:').replace(elmPhrase,' elm ')
   .split(/\s+/).filter(Boolean).map(searchTerm);
 }
@@ -68,6 +84,7 @@ function toast(s){const el=$('#toast');el.textContent=s;el.hidden=false;clearTim
 function fromUrl(){
  const p=new URLSearchParams(location.search);
  state={q:p.get('q')||'',d:domains.indexOf(p.get('field'))>0?p.get('field'):'',topics:new Set(p.getAll('topic').filter(t=>topics.includes(t))),year:years.includes(+p.get('year'))?p.get('year'):'',order:['az','old'].includes(p.get('sort'))?p.get('sort'):'new',page:Math.max(1,parseInt(p.get('page'),10)||1),fav:p.has('saved')};
+ state.methods=new Set(p.getAll('method').filter(m=>methods.has(m)));
  if($('#detail').open)$('#detail').close();
  render();
  if(byId.has(p.get('paper')))showPaper(p.get('paper'));
@@ -80,6 +97,7 @@ function pageUrl(single){
  if(state.q.trim())p.set('q',state.q.trim());
  if(state.d)p.set('field',state.d);
  state.topics.forEach(t=>p.append('topic',t));
+ state.methods.forEach(m=>p.append('method',m));
  if(state.year)p.set('year',state.year);
  if(state.order!=='new')p.set('sort',state.order);
  if(state.fav)p.set('saved','1');
@@ -92,7 +110,7 @@ function update(resetPage=true,replace=false){
  history[replace?'replaceState':'pushState'](null,'',pageUrl());
 }
 function reset(fav=state.fav){
- state={q:'',d:'',topics:new Set(),year:'',order:'new',page:1,fav};
+ state={q:'',d:'',topics:new Set(),methods:new Set(),year:'',order:'new',page:1,fav};
  update();
 }
 function jump(){ $('#results').scrollIntoView({block:'start'});$('#results').focus({preventScroll:true}) }
@@ -106,18 +124,24 @@ function save(id){
  toast(add?'已加入我的收藏':'已取消收藏');
 }
 function displayYears(p){return p.year===p.firstYear?String(p.year):p.firstYear+' 在线 · '+p.year+' 卷期'}
-function tags(p){
- return '<div class="tags"><span class="tag t'+domains.indexOf(p.category)+'">'+esc(p.category)+'</span><span class="tag">'+esc(p.topic)+'</span>'+(p.publication==='预印本'||p.publication==='会议日程'?'<span class="tag status">'+p.publication+'</span>':'')+'</div>'
+function methodTag(m,clickable=false){
+ const {label,note}=methods.get(m);
+ const attrs=' class="tag method '+m+'" title="'+esc(note)+'"';
+ return clickable?'<button'+attrs+' data-method="'+m+'" aria-label="筛选方法 '+label+'">'+label+'</button>':'<span'+attrs+'>'+label+'</span>';
+}
+function tags(p,clickable=false){
+ const status=['预印本','会议日程','博士论文'].includes(p.publication)?'<span class="tag status">'+p.publication+'</span>':'';
+ return '<div class="tags"><span class="tag t'+domains.indexOf(p.category)+'">'+esc(p.category)+'</span><span class="tag">'+esc(p.topic)+'</span>'+methodTag(p.methodGroup,clickable)+status+'</div>'
 }
 function links(p){
- const label={'会议日程':'会议日程','会议论文':'会议原文','书章':'书章原文','行业期刊':'原文'}[p.publication]||'期刊原文';
+ const label={'会议日程':'会议日程','会议论文':'会议原文','书章':'书章原文','行业期刊':'原文','博士论文':'学校馆藏'}[p.publication]||'期刊原文';
  return (p.source?'<a href="'+esc(p.source)+'" rel="noopener noreferrer" target="_blank">'+icon('paper')+label+'</a>':'')+
  (p.arxiv?'<a class="arxiv" href="'+esc(p.arxiv)+'" rel="noopener noreferrer" target="_blank">'+icon('arxiv')+'arXiv</a>':'')
 }
 function card(p){
  const authors=p.authors.length>3?p.authors.slice(0,2).join(', ')+' et al.':p.authors.join(', ');
  const fav=saved.has(p.id);
- return '<article data-id="'+p.id+'"><div class="row">'+tags(p)+'<button class="save" data-save="'+p.id+'" aria-label="'+(fav?'取消收藏':'收藏')+' '+esc(p.title)+'" title="'+(fav?'取消收藏':'收藏')+'" aria-pressed="'+fav+'">'+icon('bookmark',fav)+'</button></div>'+
+ return '<article data-id="'+p.id+'"><div class="row">'+tags(p,true)+'<button class="save" data-save="'+p.id+'" aria-label="'+(fav?'取消收藏':'收藏')+' '+esc(p.title)+'" title="'+(fav?'取消收藏':'收藏')+'" aria-pressed="'+fav+'">'+icon('bookmark',fav)+'</button></div>'+
  '<h3 lang="en"><a data-open="'+p.id+'" href="?paper='+p.id+'">'+esc(p.title)+'</a></h3>'+
  '<p class="meta">'+esc(authors)+'<b>·</b><span>'+esc(p.venue)+'</span><b>·</b>'+displayYears(p)+'</p>'+
  '<p class="description">'+esc(p.summary)+'</p>'+
@@ -135,8 +159,13 @@ function render(){
  const base=records.filter(p=>(!state.fav||saved.has(p.id))&&(!state.year||p.firstYear===+state.year)&&terms.every(matches=>matches(p.search)));
  const domainMatch=p=>!state.d||p.category===state.d;
  const topicMatch=p=>!state.topics.size||state.topics.has(p.topic);
- const fields=base.filter(topicMatch),within=base.filter(domainMatch),shown=sorted(fields.filter(domainMatch));
- const filtered=!!(terms.length||state.d||state.topics.size||state.year);
+ // Each filter shows counts with the other two filters applied.
+ const methodMatch=p=>!state.methods.size||state.methods.has(p.methodGroup);
+ const byMethod=base.filter(methodMatch);
+ const fields=byMethod.filter(topicMatch),within=byMethod.filter(domainMatch);
+ const candidates=base.filter(p=>domainMatch(p)&&topicMatch(p));
+ const shown=sorted(candidates.filter(methodMatch));
+ const filtered=!!(terms.length||state.d||state.topics.size||state.methods.size||state.year);
  if($('#q').value!==state.q)$('#q').value=state.q;
  $('#clearSearch').hidden=!state.q;
  $('kbd').hidden=!!state.q;
@@ -144,6 +173,7 @@ function render(){
  $('#favCount').textContent=saved.size;$('#favCount').hidden=!saved.size;
  $('#heading').textContent=state.fav?'我的收藏':filtered?'筛选结果':'全部文献';
  $('#count').textContent=shown.length+' 篇';
+ $('#aiFocus').setAttribute('aria-pressed',String(isFocused()));
  $('#apply').textContent='查看 '+shown.length+' 篇文献';
  $('#year').value=state.year;$('#yearText').textContent=state.year||'全部年份';
  $('#order').value=state.order;$('#orderText').textContent=$('#order').selectedOptions[0].textContent;
@@ -153,9 +183,10 @@ function render(){
   return '<button class="filterRow" data-d="'+i+'" aria-pressed="'+(i?state.d===d:!state.d)+'">'+icon(domainIcon[i])+d+'<span>'+n+'</span></button>'
  }).join('');
  $('#topics').innerHTML=topics.map((t,i)=>'<label class="filterRow"><input type="checkbox" data-t="'+i+'" '+(state.topics.has(t)?'checked':'')+'>'+t+'<span>'+within.filter(p=>p.topic===t).length+'</span></label>').join('');
- const chips=[state.d,...state.topics,state.year].filter(Boolean);
+ $('#methods').innerHTML=Array.from(methods,([m,{label,note}])=>'<label class="filterRow" title="'+esc(note)+'"><input type="checkbox" data-m="'+m+'" '+(state.methods.has(m)?'checked':'')+'>'+label+'<span>'+candidates.filter(p=>p.methodGroup===m).length+'</span></label>').join('');
+ const chips=[state.d,...state.methods,...state.topics,state.year].filter(Boolean);
  $('#active').hidden=!chips.length;
- $('#active').innerHTML=chips.map(t=>'<button data-remove="'+esc(t)+'">'+esc(t)+icon('close')+'</button>').join('')+'<button class="linkbtn" data-reset>清空筛选</button>';
+ $('#active').innerHTML=chips.map(t=>'<button data-remove="'+esc(t)+'">'+esc(methods.get(t)?.label||t)+icon('close')+'</button>').join('')+'<button class="linkbtn" data-reset>清空筛选</button>';
  const last=Math.max(1,Math.ceil(shown.length/pageSize));
  state.page=Math.min(state.page,last);
  const start=(state.page-1)*pageSize;
@@ -190,7 +221,8 @@ function showPaper(id){
  showDialog('文献详情',tags(p)+'<h3 lang="en">'+esc(p.title)+'</h3>'+
   '<p class="meta">'+esc(p.venue)+' · '+displayYears(p)+' · '+p.publication+'</p>'+
   '<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>'+
-  authorList(p)+'<p>'+esc(p.summary)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
+  (p.publication==='博士论文'?'<p class="more">学校馆藏可能需要验证，可通过 arXiv 阅读全文。</p>':'')+
+  authorList(p)+'<p>'+esc(p.summary)+'</p><p class="methodNote"><strong>归类依据</strong>'+esc(p.methodNote)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
   (p.doi?'<p class="more">DOI　'+esc(p.doi)+'</p>':''));
 }
 function cite(id){
@@ -221,8 +253,15 @@ function mountFilters(){
  if(narrow)$('#mobileAside').append($('#filters'));
  else $('.layout').prepend($('#filters'));
 }
+function methodGuide(){
+ return '<p>每篇按主要贡献标注一类。点击列表里的方法标签可单独筛选，打开文献详情可查看归类依据。</p>'+
+  '<p><strong>聚焦 AI 方法</strong> 同时选中前两类。要排除经典模型的混合或对比研究，只勾选第一类即可。经典机器学习也属于 AI，单列方便比较。</p>'+
+  '<dl class="guide">'+Array.from(methods,([m,{note}])=>'<dt>'+methodTag(m)+'</dt><dd>'+esc(note)+'</dd>').join('')+'</dl>';
+}
 function bind(){
  $('#library').onclick=()=>reset(false);$('#favorites').onclick=()=>reset(true);
+ $('#aiFocus').onclick=()=>{state.methods=new Set(isFocused()?[]:focusGroups);update()};
+ $('#methodGuide').onclick=()=>showDialog('方法分类说明',methodGuide());
  $('#searchbox').onsubmit=e=>{e.preventDefault();$('#q').blur();jump()};
  $('#q').oninput=e=>{state.q=e.target.value;update(true,true)};
  $('#clearSearch').onclick=()=>{state.q='';update();$('#q').focus()};
@@ -234,7 +273,10 @@ function bind(){
   if(state.fav){link.searchParams.delete('saved');link.searchParams.delete('page')}
   copy(link.href,state.fav?'已复制检索链接，个人收藏仅本机可见':'已复制分享链接');
  };
- $('#about').onclick=()=>showDialog('关于 Fusion Atlas','<h3>AI for Fusion 文献库</h3><p>本库整理了聚变人工智能、数据研究及传统智能优化方向的 265 条文献，覆盖五个研究领域。八个研究主题可跨领域筛选，勾选多个主题会显示其中任一主题的结果。</p><p>支持按英文题名、作者、关键词、装置、DOI 或 arXiv 编号检索。年份按首次发表年份筛选，在线发表和卷期年份不同时分别标注。</p><p>中文简述依据公开题录、摘要及部分论文全文整理，仅作导读。正式版本以出版方页面为准。预印本与会议日程单独标明，部分期刊全文可能需要机构权限。</p><p>收藏保存在当前浏览器，不会随分享链接发送。清除浏览器数据会删除收藏。</p><p class="more">书目整理于 2026 年 12 月，参考了 <a href="https://ai4edu.sjtu.edu.cn/fusion/awesome.html" target="_blank" rel="noopener noreferrer">Awesome AI4Fusion</a> 等公开资料。</p>');
+ $('#about').onclick=()=>showDialog('关于 Fusion Atlas','<h3>AI for Fusion 文献库</h3><p>本库收录 '+records.length+' 篇聚变 AI 应用及相关物理、计算和实验文献。研究领域、方法和主题可组合筛选。同组多选时，满足其中一项即可。</p>'+
+  '<details class="more guideDetails"><summary>方法分类与「聚焦 AI 方法」说明</summary>'+methodGuide()+'</details>'+
+  '<p>可按英文题名、作者、关键词、装置、DOI 或 arXiv 编号检索。期刊论文按在线发表年份筛选，无在线日期时使用卷期年。预印本与正式版本合并为一条。</p>'+
+  '<p>中文简述和方法分类依据公开题录、摘要及部分全文整理，供检索参考。原文以出版方或作者提供的版本为准。部分全文可能需要机构权限。</p><p>收藏保存在当前浏览器，不会随分享链接发送。清除浏览器数据会删除收藏。</p><p class="more">书目整理于 2026 年 12 月，参考了 <a href="https://ai4edu.sjtu.edu.cn/fusion/awesome.html" target="_blank" rel="noopener noreferrer">Awesome AI4Fusion</a> 等公开资料。</p>');
  $('#top').onclick=()=>window.scrollTo({top:0});
  $('#mobileFilter').onclick=()=>$('#filterDialog').showModal();
  $('#detail').addEventListener('close',closeDetail);
@@ -246,16 +288,19 @@ function bind(){
   if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('dialog[open]')&&!['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)){e.preventDefault();$('#q').focus()}
  });
  document.addEventListener('change',e=>{
-  if(!e.target.matches('[data-t]'))return;
-  const i=e.target.dataset.t,topic=topics[i];if(e.target.checked)state.topics.add(topic);else state.topics.delete(topic);
-  update();document.querySelector('[data-t="'+i+'"]').focus({preventScroll:true})
+  if(!e.target.matches('[data-t],[data-m]'))return;
+  const {t,m}=e.target.dataset;
+  const set=m?state.methods:state.topics,value=m||topics[t];
+  if(e.target.checked)set.add(value);else set.delete(value);
+  update();$(m?'[data-m="'+m+'"]':'[data-t="'+t+'"]').focus({preventScroll:true});
  });
  document.addEventListener('click',e=>{
    const btn=e.target.closest('button,a[data-open]');if(!btn)return;
    const v=btn.dataset;
    if('dismiss' in v)btn.closest('dialog').close();
    if('d' in v){state.d=+v.d?domains[v.d]:'';update();document.querySelector('[data-d="'+v.d+'"]').focus({preventScroll:true})}
-   if('remove' in v){if(state.d===v.remove)state.d='';else if(state.year===v.remove)state.year='';else state.topics.delete(v.remove);update()}
+   if('method' in v){state.methods=new Set([v.method]);update();jump()}
+   if('remove' in v){if(state.d===v.remove)state.d='';else if(state.year===v.remove)state.year='';else if(methods.has(v.remove))state.methods.delete(v.remove);else state.topics.delete(v.remove);update()}
    if('all' in v)reset(false);
    if('reset' in v)reset();
    if('page' in v){state.page=+v.page;update(false);jump()}
@@ -271,7 +316,7 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json?v=6cffd77f');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=ea2d5215');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
   for(const p of records){
    p.search=searchIndex(p);

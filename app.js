@@ -316,7 +316,7 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json?v=ea2d5215');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=627062f0');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
   for(const p of records){
    p.search=searchIndex(p);

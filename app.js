@@ -46,30 +46,47 @@ function arxivId(s){
  const match=s.match(/^(?:arxiv:|10\.48550\/arxiv\.|(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/)?(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/);
  return match?.[1];
 }
-function searchIndex(p,latest){
+const stellarList=new Set(['I001','I002','I003','I004','S044','I005','I006','I007']);
+const studyNames={
+ H001:'实时托卡马克离线强化学习 诊断信号不一致', H002:'等离子体离线强化学习基准',
+ H004:'五维回旋动理学逐步演化', H030:'ICF 激光脉冲逆设计'
+};
+function conferenceTerms(p){
+ if(!['会议论文','会议录用','主会录用'].includes(p.publication))return '';
+ const match=p.venue.match(/\b(?:SIG)?(NeurIPS|NIPS|ICML|ICLR|KDD|IJCAI|AAAI|UAI|SDM|IROS|L4DC|ACL|EMNLP|ICNN|IJCNN|CEC|GECCO)\b/i);
+ if(!match)return '';
+ const name=match[1]==='NIPS'?'NeurIPS':match[1];
+ const main=['NeurIPS','ICLR','ICML','KDD','IJCAI','AAAI','UAI'].includes(name);
+ return [name,name+p.year,'AI会议',main?'AI顶会':'',p.relevance,p.source].join(' ');
+}
+function searchIndex(p,recent){
  // Keep word and field boundaries. Index both parts and the intact device code (W7-X, W7X).
  const text=fold([p.title,p.alternateTitle,...p.authors,...(p.authorsZh||[]),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,
   p.methodNote,p.methodGroup==='classic'?'经典机器学习 classical ML':p.methodGroup==='mixed'?'经典机器学习 神经网络 classical ML':'',
   p.device,p.method,p.publication,p.year,p.firstYear,p.id,
   p.category==='托卡马克'?'tokamak tokmak':p.category==='激光与惯性约束'?'激光聚变 laser fusion ICF':'',
-  p.added?'收录'+p.added.replaceAll('-','')+(p.added===latest?' 本次新增':''):'',
+  p.added?['收录'+p.added.replaceAll('-',''),p.batch,p.id[0]+'批次',recent?'本次新增':''].join(' '):'',
+  conferenceTerms(p),studyNames[p.id],stellarList.has(p.id)?'仿星器清单':'',
+  p.doi.startsWith('10.1038/')?'Nature系列 '+(p.venue==='Nature'?'Nature主刊':'Nature子刊'):'',
   p.publication==='主会录用'?[p.venue.replaceAll(' ',''),p.source,'accepted'].join('\n'):''].join('\n'));
  const tokens=new Set(text.match(/[a-z0-9]+/g));
  for(const code of text.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g)||[])tokens.add(code.replaceAll('-',''));
  if(tokens.has('elms')||text.match(elmPhrase))tokens.add('elm');
- return {text,tokens,methodGroup:p.methodGroup,doi:fold(p.doi),arxiv:arxivId(fold(p.arxiv))};
+ return {text,tokens,relevance:p.relevance,methodGroup:p.methodGroup,doi:fold(p.doi),alternateDoi:fold(p.alternateDoi||''),arxiv:arxivId(fold(p.arxiv))};
 }
 function searchTerm(word){
+ if(word==='聚变核心'||word==='聚变算例')return index=>index.relevance===word;
  const id=word.replace(/^doi:/,'').replace(/^(?:https?:\/\/)?(?:dx\.)?doi\.org\//,'')
   .split(/[?#]/,1)[0].replace(/[/.,;。]+$/,'');
  const arxiv=arxivId(id);
  if(arxiv)return index=>index.arxiv===arxiv;
- if(/^10\.\d{4,9}\//.test(id))return index=>index.doi===id;
+ if(/^10\.\d{4,9}\//.test(id))return index=>index.doi===id||index.alternateDoi===id;
  // Short terms such as MAST and ELM cannot match fragments of surnames or words.
  if(/^[a-z0-9]{1,4}$/.test(word))return index=>index.tokens.has(word==='elms'?'elm':word);
  return index=>index.text.includes(word)||index.tokens.has(word);
 }
 function searchTerms(q){
+ q=q.replace(/\b(ai|nature)\s+(顶会|会议|系列|主刊|子刊)/gi,'$1$2');
  const label=fold(q).replace(/\s+/g,'');
  for(const [m,group] of methods){
   if(label===fold(group.label).replace(/\s+/g,''))return [index=>index.methodGroup===m];
@@ -129,7 +146,7 @@ function save(id){
 function venueLine(p,card=false){
  const years=p.year===p.firstYear?String(p.year):p.firstYear+' 在线 · '+p.year+' 卷期';
  const venue=card?'<span>'+esc(p.venue)+'</span>':esc(p.venue);
- return p.publication==='主会录用'?venue:venue+(card?'<b>·</b>':' · ')+years;
+ return p.venue.includes(String(p.year))&&p.firstYear===p.year?venue:venue+(card?'<b>·</b>':' · ')+years;
 }
 function methodTag(m,clickable=false){
  const {label,note}=methods.get(m);
@@ -137,11 +154,11 @@ function methodTag(m,clickable=false){
  return clickable?'<button'+attrs+' data-method="'+m+'" aria-label="筛选方法 '+label+'">'+label+'</button>':'<span'+attrs+'>'+label+'</span>';
 }
 function tags(p,clickable=false){
- const status=['预印本','会议日程','博士论文','主会录用'].includes(p.publication)?'<span class="tag status">'+p.publication+'</span>':'';
+ const status=['预印本','会议日程','博士论文','主会录用','会议录用'].includes(p.publication)?'<span class="tag status">'+p.publication+'</span>':'';
  return '<div class="tags"><span class="tag t'+domains.indexOf(p.category)+'">'+esc(p.category)+'</span><span class="tag">'+esc(p.topic)+'</span>'+methodTag(p.methodGroup,clickable)+status+'</div>'
 }
 function links(p){
- const label={'主会录用':'OpenReview 录用决定','会议日程':'会议日程','会议论文':'会议原文','书章':'书章原文','行业期刊':'原文','博士论文':'学校馆藏'}[p.publication]||'期刊原文';
+ const label=p.id==='I029'?'会议目录':{'主会录用':'OpenReview 录用决定','会议录用':'会议页面','会议日程':'会议日程','会议论文':'会议原文','书章':'书章原文','行业期刊':'原文','博士论文':'学校馆藏'}[p.publication]||'期刊原文';
  return (p.source?'<a href="'+esc(p.source)+'" rel="noopener noreferrer" target="_blank">'+icon('paper')+label+'</a>':'')+
  (p.arxiv?'<a class="arxiv" href="'+esc(p.arxiv)+'" rel="noopener noreferrer" target="_blank">'+icon('arxiv')+'arXiv</a>':'')
 }
@@ -223,22 +240,41 @@ function authorList(p){
   '<span class="expand">展开全部 '+names.length+' 位作者</span><span class="collapse">收起作者名单</span></summary>'+
   '<div class="roster" tabindex="0" role="region" aria-label="全部作者">'+all+'</div></details>';
 }
+const comparisons=[
+ ['H004','F004','GyroSwin 逐步推进五维分布函数，GyroFlow 直接生成饱和态。F004 表 1 在单张 H100 上比较 64 个样本，二者的分布外时间平均热通量 RMSE 分别为 26.43（热启动）和 16.38（完整解码）。GyroSwin 的 985.6 毫秒未计入约 25–30 分钟的 GKW 初始化。冷启动全程为 20.04 秒，GyroFlow 解码路径为 35.6 毫秒。两种采样方式只有前者保留时间顺序。'],
+ ['H030','B082','LPDS 从内爆目标反推激光脉冲，B082 从输入条件预测诊断波形。两者的输出量不同，评估逆设计还要用独立模拟或实验检验目标是否达成。'],
+ ['H001','T048','两项研究都用 DIII-D 历史放电训练控制策略。H001 进一步处理离线重建量和实时诊断信号之间的差异，并在装置上检验温度与旋转剖面跟踪。'],
+ ['H002','F003','RL4F 基于 DIII-D 离线数据和学习得到的动力学模型评测跟踪策略。Plasmax 提供可微并行仿真，可主动改变噪声、延迟和物理模型，测试控制器的鲁棒性。'],
+ ['I008','I009','两篇研究均使用 JET 数据。一篇预测锁模等异常的剩余时间，另一篇提取高风险状态的判别规则。比较时要分清事件定义和可用于干预的时间。'],
+ ['I026','G036','IJCNN 论文在 KSTAR 类数值平衡上检验增长率和模数预测。后续期刊论文还用 KSTAR 实验重建平衡验证台基稳定性图。'],
+ ['I025','T002','DIII-D 的多模态模型预测撕裂不稳定性的风险。后续强化学习研究使用风险预测指导控制，并在装置上测试规避策略。'],
+ ['I006','I007','Helios 平衡优化给出候选构型，稳定性研究进一步考察扰动后的边缘磁场和压力演化。']
+];
+function related(id){
+ const pair=comparisons.find(([a,b])=>a===id||b===id);
+ const other=pair?(pair[0]===id?pair[1]:pair[0]):id==='F009'?'H004':null;
+ if(!other)return '';
+ const note=pair?pair[2]:'LATEC 使用了 GyroSwin 的模拟数据。五维湍流演化模型详见原论文。';
+ return '<p class="more">对读　<a href="?paper='+other+'">'+other+' · '+esc(byId.get(other).title)+'</a><br>'+esc(note)+'</p>';
+}
 function showPaper(id){
  const p=byId.get(id);
- const extra=[p.task,p.device,p.method].filter(Boolean);
+ const extra=[p.relevance,p.task,p.device,p.method].filter(Boolean);
  showDialog('文献详情',tags(p)+'<h3 lang="en">'+esc(p.title)+'</h3>'+
   '<p class="meta">'+venueLine(p)+' · '+p.publication+'</p>'+
   '<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>'+
   (p.publication==='博士论文'&&p.arxiv?'<p class="more">学校馆藏可能需要验证，可通过 arXiv 阅读全文。</p>':'')+
+  (p.publication==='会议录用'?'<p class="more">会议官网已确认录用，暂未核实正式论文集版本。</p>':'')+
   authorList(p)+(p.publication==='主会录用'&&p.arxiv?'<p class="more">作者顺序采用对应的 arXiv 预印本。</p>':'')+
-  '<p>'+esc(p.summary)+'</p><p class="methodNote"><strong>归类依据</strong>'+esc(p.methodNote)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
-  (p.doi?'<p class="more">DOI　'+esc(p.doi)+'</p>':''));
+  '<p>'+esc(p.summary)+'</p>'+related(id)+'<p class="methodNote"><strong>归类依据</strong>'+esc(p.methodNote)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
+  (p.doi?'<p class="more">DOI　'+esc(p.doi)+(p.alternateDoi?'（同一文献另有 DOI '+esc(p.alternateDoi)+'）':'')+'</p>':''));
 }
 function cite(id){
  const p=byId.get(id);
  const title=p.title.trim();
  const authors=(p.authors.slice(0,3).join(', ')+(p.authors.length>3?', et al':'')).replace(/[.]$/,'');
- const venue=p.publication==='主会录用'?p.venue+' (accepted)':p.venue+', '+p.year;
+ const venue=(p.venue.includes(String(p.year))?p.venue:p.venue+', '+p.year)+
+  (['主会录用','会议录用'].includes(p.publication)?' (accepted)':'');
  const ref=(authors?authors+'. ':'')+title+(/[.?!。！？]$/.test(title)?' ':'. ')+venue+'. '+(p.source||p.arxiv).split('&noteId=')[0];
  showDialog('引用文献','<p class="citation">'+esc(ref)+'</p><button class="primary" id="copyRef">'+icon('copy')+'复制引用</button>');
 }
@@ -286,7 +322,9 @@ function bind(){
  $('#about').onclick=()=>showDialog('关于 Fusion Atlas','<h3>AI for Fusion 文献库</h3><p>本库收录 '+records.length+' 篇聚变 AI 应用及相关物理、计算和实验文献。研究领域、方法和主题可组合筛选。同组多选时，满足其中一项即可。</p>'+
   '<p>搜索「本次新增」可查看最近一批收录的文献，再按领域筛选。搜索「托卡马克」或「激光聚变」可查看对应领域的文献。</p>'+
   '<details class="more guideDetails"><summary>方法分类与「聚焦 AI 方法」说明</summary>'+methodGuide()+'</details>'+
-  '<p>可按英文题名、作者、会议、关键词、装置、DOI 或 arXiv 编号检索。期刊论文按在线发表年份筛选，无在线日期时使用卷期年。主会录用论文按会议年份筛选，可通过 OpenReview 查看决定。预印本与正式版本合并为一条。</p>'+
+  '<p>可按英文题名、作者、会议、关键词、装置、DOI 或 arXiv 编号检索。期刊按在线发表年份筛选，无在线日期时使用卷期年。会议按会议年筛选，录用依据可在会议官网或 OpenReview 查看。预印本与正式版本合并为一条。</p>'+
+  '<p>搜索「AI顶会」查看 NeurIPS、ICML、ICLR、KDD、IJCAI、AAAI、UAI 的主会与正式赛道论文。「AI会议」还包括 SDM、IROS、L4DC、ICNN、IJCNN、CEC、GECCO 和 ACL、EMNLP 的 Findings。新收会议论文可加「聚变核心」或「聚变算例」区分研究重点。</p>'+
+  '<p>搜索「Nature系列」查看 Nature 及旗下期刊，含 Scientific Reports。可用「Nature主刊」「Nature子刊」分别检索。搜索「仿星器清单」可查看线圈、平衡、稳定性与优化基准专题的 8 篇文献。</p>'+
   '<p>中文简述和方法分类依据公开题录、摘要及部分全文整理，供检索参考。原文以出版方或作者提供的版本为准。部分全文可能需要机构权限。</p><p>收藏保存在当前浏览器，不会随分享链接发送。清除浏览器数据会删除收藏。</p><p class="more">书目整理于 2026 年 12 月，参考了 <a href="https://ai4edu.sjtu.edu.cn/fusion/awesome.html" target="_blank" rel="noopener noreferrer">Awesome AI4Fusion</a> 等公开资料。</p>');
  $('#top').onclick=()=>window.scrollTo({top:0});
  $('#mobileFilter').onclick=()=>$('#filterDialog').showModal();
@@ -327,15 +365,18 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json?v=d7264221');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=f9e56650');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
-  const latest=records.map(p=>p.added).filter(Boolean).sort().at(-1);
+  // The conference and follow-up batches were published together.
+  const latest=records.reduce((last,p)=>p.added&&(!last||p.added>=last.added)?p:last,null);
+  const release=p=>p.batch==='AI会议补录'?'文献深度补查':p.batch;
+  const recent=p=>latest&&p.added===latest.added&&release(p)===release(latest);
   if(latest){
-   $('#recent').textContent='本次新增 '+records.filter(p=>p.added===latest).length+' 篇';
+   $('#recent').textContent='本次新增 '+records.filter(recent).length+' 篇';
    $('#recent').hidden=false;
   }
   for(const p of records){
-   p.search=searchIndex(p,latest);
+   p.search=searchIndex(p,recent(p));
    byId.set(p.id,p);
   }
   years=[...new Set(records.map(p=>p.firstYear))].sort((a,b)=>b-a);

@@ -46,11 +46,13 @@ function arxivId(s){
  const match=s.match(/^(?:arxiv:|10\.48550\/arxiv\.|(?:https?:\/\/)?(?:www\.|export\.)?arxiv\.org\/(?:abs|pdf|html)\/)?(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?$/);
  return match?.[1];
 }
-function searchIndex(p){
+function searchIndex(p,latest){
  // Keep word and field boundaries. Index both parts and the intact device code (W7-X, W7X).
  const text=fold([p.title,p.alternateTitle,...p.authors,...(p.authorsZh||[]),p.topic,p.task,p.venue,p.category,p.summary,p.doi,p.arxiv,
   p.methodNote,p.methodGroup==='classic'?'经典机器学习 classical ML':p.methodGroup==='mixed'?'经典机器学习 神经网络 classical ML':'',
   p.device,p.method,p.publication,p.year,p.firstYear,p.id,
+  p.category==='托卡马克'?'tokamak tokmak':p.category==='激光与惯性约束'?'激光聚变 laser fusion ICF':'',
+  p.added?'收录'+p.added.replaceAll('-','')+(p.added===latest?' 本次新增':''):'',
   p.publication==='主会录用'?[p.venue.replaceAll(' ',''),p.source,'accepted'].join('\n'):''].join('\n'));
  const tokens=new Set(text.match(/[a-z0-9]+/g));
  for(const code of text.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g)||[])tokens.add(code.replaceAll('-',''));
@@ -227,7 +229,7 @@ function showPaper(id){
  showDialog('文献详情',tags(p)+'<h3 lang="en">'+esc(p.title)+'</h3>'+
   '<p class="meta">'+venueLine(p)+' · '+p.publication+'</p>'+
   '<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>'+
-  (p.publication==='博士论文'?'<p class="more">学校馆藏可能需要验证，可通过 arXiv 阅读全文。</p>':'')+
+  (p.publication==='博士论文'&&p.arxiv?'<p class="more">学校馆藏可能需要验证，可通过 arXiv 阅读全文。</p>':'')+
   authorList(p)+(p.publication==='主会录用'&&p.arxiv?'<p class="more">作者顺序采用对应的 arXiv 预印本。</p>':'')+
   '<p>'+esc(p.summary)+'</p><p class="methodNote"><strong>归类依据</strong>'+esc(p.methodNote)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
   (p.doi?'<p class="more">DOI　'+esc(p.doi)+'</p>':''));
@@ -282,6 +284,7 @@ function bind(){
   copy(link.href,state.fav?'已复制检索链接，个人收藏仅本机可见':'已复制分享链接');
  };
  $('#about').onclick=()=>showDialog('关于 Fusion Atlas','<h3>AI for Fusion 文献库</h3><p>本库收录 '+records.length+' 篇聚变 AI 应用及相关物理、计算和实验文献。研究领域、方法和主题可组合筛选。同组多选时，满足其中一项即可。</p>'+
+  '<p>搜索「本次新增」可查看最近一批收录的文献，再按领域筛选。搜索「托卡马克」或「激光聚变」可查看对应领域的文献。</p>'+
   '<details class="more guideDetails"><summary>方法分类与「聚焦 AI 方法」说明</summary>'+methodGuide()+'</details>'+
   '<p>可按英文题名、作者、会议、关键词、装置、DOI 或 arXiv 编号检索。期刊论文按在线发表年份筛选，无在线日期时使用卷期年。主会录用论文按会议年份筛选，可通过 OpenReview 查看决定。预印本与正式版本合并为一条。</p>'+
   '<p>中文简述和方法分类依据公开题录、摘要及部分全文整理，供检索参考。原文以出版方或作者提供的版本为准。部分全文可能需要机构权限。</p><p>收藏保存在当前浏览器，不会随分享链接发送。清除浏览器数据会删除收藏。</p><p class="more">书目整理于 2026 年 12 月，参考了 <a href="https://ai4edu.sjtu.edu.cn/fusion/awesome.html" target="_blank" rel="noopener noreferrer">Awesome AI4Fusion</a> 等公开资料。</p>');
@@ -324,10 +327,15 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json?v=864dfe1a');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=d7264221');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
+  const latest=records.map(p=>p.added).filter(Boolean).sort().at(-1);
+  if(latest){
+   $('#recent').textContent='本次新增 '+records.filter(p=>p.added===latest).length+' 篇';
+   $('#recent').hidden=false;
+  }
   for(const p of records){
-   p.search=searchIndex(p);
+   p.search=searchIndex(p,latest);
    byId.set(p.id,p);
   }
   years=[...new Set(records.map(p=>p.firstYear))].sort((a,b)=>b-a);

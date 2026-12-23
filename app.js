@@ -51,13 +51,20 @@ const studyNames={
  H001:'实时托卡马克离线强化学习 诊断信号不一致', H002:'等离子体离线强化学习基准',
  H004:'五维回旋动理学逐步演化', H030:'ICF 激光脉冲逆设计'
 };
+// CCF seventh edition. Conference records only. Findings and journal appearances stay separate.
+const ccfVenues=new Set(['AAAI','NeurIPS','ICML','ICLR','ACL','CVPR','ICCV','KDD','SIGIR','WWW','ICDE','SIGMOD','VLDB','ACMMM','SIGGRAPH','VIS','VR']);
+const venueReview=new Set(['B143','H003','H029','J001','T016','L013','C012','B082']);
 function conferenceTerms(p){
+ if(p.publication==='期刊'&&p.event)return [p.event.label,p.event.label.replace(/(\w+) (\d{4})/,'$1$2'),p.event.note,p.event.url].join(' ');
  if(!['会议论文','会议录用','主会录用'].includes(p.publication))return '';
- const match=p.venue.match(/\b(?:SIG)?(NeurIPS|NIPS|ICML|ICLR|KDD|IJCAI|AAAI|UAI|SDM|IROS|L4DC|ACL|EMNLP|ICNN|IJCNN|CEC|GECCO)\b/i);
+ const match=p.venue.match(/\b(?:SIG)?(NeurIPS|NIPS|ICML|ICLR|KDD|IJCAI|AAAI|UAI|SDM|IROS|L4DC|ACL|EMNLP|ICNN|IJCNN|CEC|GECCO|CVPR|ICCV|SIGIR|WWW|ICDE|SIGMOD|VLDB|ACMMM|SIGGRAPH|VIS|VR)\b/i);
  if(!match)return '';
  const name=match[1]==='NIPS'?'NeurIPS':match[1];
  const main=['NeurIPS','ICLR','ICML','KDD','IJCAI','AAAI','UAI'].includes(name);
- return [name,name+p.year,'AI会议',main?'AI顶会':'',p.relevance,p.source].join(' ');
+ const ranked=ccfVenues.has(name)&&!/(Findings|Workshop|Abstract Reprint|Short Paper|Demo Paper)/i.test(p.venue);
+ return [name,name+p.year,'AI会议',main?'AI顶会':'',ranked?'CCF-A':'',
+  p.publication==='会议论文'?'已发表':'已录用',name==='KDD'?'SIGKDD SIGKDD'+p.year+' Knowledge Discovery and Data Mining':'',
+  p.event?.note,p.relevance,p.source].join(' ');
 }
 function searchIndex(p,recent){
  // Keep word and field boundaries. Index both parts and the intact device code (W7-X, W7X).
@@ -66,7 +73,7 @@ function searchIndex(p,recent){
   p.device,p.method,p.publication,p.year,p.firstYear,p.id,
   p.category==='托卡马克'?'tokamak tokmak':p.category==='激光与惯性约束'?'激光聚变 laser fusion ICF':'',
   p.added?['收录'+p.added.replaceAll('-',''),p.batch,p.id[0]+'批次',recent?'本次新增':''].join(' '):'',
-  conferenceTerms(p),studyNames[p.id],stellarList.has(p.id)?'仿星器清单':'',
+  conferenceTerms(p),venueReview.has(p.id)?'会议复核':'',studyNames[p.id],stellarList.has(p.id)?'仿星器清单':'',
   p.doi.startsWith('10.1038/')?'Nature系列 '+(p.venue==='Nature'?'Nature主刊':'Nature子刊'):'',
   p.publication==='主会录用'?[p.venue.replaceAll(' ',''),p.source,'accepted'].join('\n'):''].join('\n'));
  const tokens=new Set(text.match(/[a-z0-9]+/g));
@@ -86,6 +93,7 @@ function searchTerm(word){
  return index=>index.text.includes(word)||index.tokens.has(word);
 }
 function searchTerms(q){
+ q=q.replace(/\bccf[\s‐‑–—-]*a(?:类会议|类|会议)?/gi,'CCF-A');
  q=q.replace(/\b(ai|nature)\s+(顶会|会议|系列|主刊|子刊)/gi,'$1$2');
  const label=fold(q).replace(/\s+/g,'');
  for(const [m,group] of methods){
@@ -145,8 +153,9 @@ function save(id){
 }
 function venueLine(p,card=false){
  const years=p.year===p.firstYear?String(p.year):p.firstYear+' 在线 · '+p.year+' 卷期';
- const venue=card?'<span>'+esc(p.venue)+'</span>':esc(p.venue);
- return p.venue.includes(String(p.year))&&p.firstYear===p.year?venue:venue+(card?'<b>·</b>':' · ')+years;
+ const venue=card?'<span>'+esc(p.venue+(p.id==='J001'?' 特刊':''))+'</span>':esc(p.venue);
+ const line=p.venue.includes(String(p.year))&&p.firstYear===p.year?venue:venue+(card?'<b>·</b>':' · ')+years;
+ return line+(card&&p.id==='T016'?'<b>·</b>AAAI 2026 摘要转载':'');
 }
 function methodTag(m,clickable=false){
  const {label,note}=methods.get(m);
@@ -241,6 +250,10 @@ function authorList(p){
   '<div class="roster" tabindex="0" role="region" aria-label="全部作者">'+all+'</div></details>';
 }
 const comparisons=[
+ ['B143','T043','TokaMark 定义了 MAST 上的 14 项重建与预测任务。TokaMind 用同一套任务评估多模态预训练，阅读时可对比微调与同架构从头训练的结果。'],
+ ['H003','T049','磁平衡预测从历史图像外推将来状态。Grad–Shafranov 神经算子给定方程输入求解平衡。前者要检验预测提前量，后者关心解的精度和方程残差。'],
+ ['H029','L013','Co4ICF 用模拟反馈交替更新脉冲策略和代理模型。另一项研究把专家偏好引入贝叶斯优化。比较两者时要分别核算模拟调用次数和人工反馈成本。'],
+ ['J001','I015','两篇都关注惯性约束聚变代理模型的误差。拓扑分析定位高误差区域，区间校准检查预测区间的覆盖率。可以在高产额区域单独检验覆盖率。'],
  ['H004','F004','GyroSwin 逐步推进五维分布函数，GyroFlow 直接生成饱和态。F004 表 1 在单张 H100 上比较 64 个样本，二者的分布外时间平均热通量 RMSE 分别为 26.43（热启动）和 16.38（完整解码）。GyroSwin 的 985.6 毫秒未计入约 25–30 分钟的 GKW 初始化。冷启动全程为 20.04 秒，GyroFlow 解码路径为 35.6 毫秒。两种采样方式只有前者保留时间顺序。'],
  ['H030','B082','LPDS 从内爆目标反推激光脉冲，B082 从输入条件预测诊断波形。两者的输出量不同，评估逆设计还要用独立模拟或实验检验目标是否达成。'],
  ['H001','T048','两项研究都用 DIII-D 历史放电训练控制策略。H001 进一步处理离线重建量和实时诊断信号之间的差异，并在装置上检验温度与旋转剖面跟踪。'],
@@ -265,6 +278,7 @@ function showPaper(id){
   '<div class="actions">'+links(p)+'<button data-cite="'+p.id+'">'+icon('quote')+'引用</button><button data-copy="'+p.id+'">'+icon('link')+'复制链接</button></div>'+
   (p.publication==='博士论文'&&p.arxiv?'<p class="more">学校馆藏可能需要验证，可通过 arXiv 阅读全文。</p>':'')+
   (p.publication==='会议录用'?'<p class="more">会议官网已确认录用，暂未核实正式论文集版本。</p>':'')+
+  (p.event?'<p class="more"><a href="'+esc(p.event.url)+'" target="_blank" rel="noopener noreferrer">'+esc(p.event.label)+'</a>　'+esc(p.event.note)+'</p>':'')+
   authorList(p)+(p.publication==='主会录用'&&p.arxiv?'<p class="more">作者顺序采用对应的 arXiv 预印本。</p>':'')+
   '<p>'+esc(p.summary)+'</p>'+related(id)+'<p class="methodNote"><strong>归类依据</strong>'+esc(p.methodNote)+'</p><p class="more">'+extra.map(esc).join('　·　')+'</p>'+
   (p.doi?'<p class="more">DOI　'+esc(p.doi)+(p.alternateDoi?'（同一文献另有 DOI '+esc(p.alternateDoi)+'）':'')+'</p>':''));
@@ -320,7 +334,8 @@ function bind(){
   copy(link.href,state.fav?'已复制检索链接，个人收藏仅本机可见':'已复制分享链接');
  };
  $('#about').onclick=()=>showDialog('关于 Fusion Atlas','<h3>AI for Fusion 文献库</h3><p>本库收录 '+records.length+' 篇聚变 AI 应用及相关物理、计算和实验文献。研究领域、方法和主题可组合筛选。同组多选时，满足其中一项即可。</p>'+
-  '<p>搜索「本次新增」可查看最近一批收录的文献，再按领域筛选。搜索「托卡马克」或「激光聚变」可查看对应领域的文献。</p>'+
+  '<p class="more"><a href="?q=KDD">KDD</a> 收录 AI for Sciences 赛道的三篇聚变长文。<a href="?q=会议复核">会议复核</a> 另列 IEEE VIS 的 TVCG 特刊、AAAI 摘要转载、IJCAI 专题与两篇 Findings。搜索「本次新增」可查看最近一批收录的文献。</p>'+
+  '<p class="more"><a href="?q=CCF-A">CCF-A</a> 按 <a href="https://www.ccf.org.cn/Academic_Evaluation/By_category/2026-03-31/870181.shtml" target="_blank" rel="noopener noreferrer">CCF 第七版</a> 的会议名单检索。可分看<a href="?q=CCF-A%20已发表">已发表</a>和<a href="?q=CCF-A%20录用">已录用待核论文集</a>的条目。期刊特刊、摘要转载和 Findings 单列。</p>'+
   '<details class="more guideDetails"><summary>方法分类与「聚焦 AI 方法」说明</summary>'+methodGuide()+'</details>'+
   '<p>可按英文题名、作者、会议、关键词、装置、DOI 或 arXiv 编号检索。期刊按在线发表年份筛选，无在线日期时使用卷期年。会议按会议年筛选，录用依据可在会议官网或 OpenReview 查看。预印本与正式版本合并为一条。</p>'+
   '<p>搜索「AI顶会」查看 NeurIPS、ICML、ICLR、KDD、IJCAI、AAAI、UAI 的主会与正式赛道论文。「AI会议」还包括 SDM、IROS、L4DC、ICNN、IJCNN、CEC、GECCO 和 ACL、EMNLP 的 Findings。新收会议论文可加「聚变核心」或「聚变算例」区分研究重点。</p>'+
@@ -365,11 +380,11 @@ function bind(){
 }
 async function init(){
  try{
-  const resp=await fetch('./papers.json?v=f9e56650');if(!resp.ok)throw new Error(String(resp.status));
+  const resp=await fetch('./papers.json?v=d20187e9');if(!resp.ok)throw new Error(String(resp.status));
   records=await resp.json();
-  // The conference and follow-up batches were published together.
+  // Keep the same-day conference review and its supplements together.
   const latest=records.reduce((last,p)=>p.added&&(!last||p.added>=last.added)?p:last,null);
-  const release=p=>p.batch==='AI会议补录'?'文献深度补查':p.batch;
+  const release=p=>['AI会议补录','跨会议补查'].includes(p.batch)?'文献深度补查':p.batch;
   const recent=p=>latest&&p.added===latest.added&&release(p)===release(latest);
   if(latest){
    $('#recent').textContent='本次新增 '+records.filter(recent).length+' 篇';
